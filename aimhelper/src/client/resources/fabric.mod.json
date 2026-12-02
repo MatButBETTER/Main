@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "aimhelper",
+  "version": "${version}",
+  "name": "Aim Helper",
+  "description": "Client-side bow trajectory and moving-target aim preview.",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "dev.matbutbetter.aimhelper.AimHelperClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.3",
+    "minecraft": "~26.3-",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
