@@ -34,17 +34,27 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 })
                 continue
 
-            payload = {
-                "model": LM_STUDIO_MODEL,
-                "messages": [
-                    {
-                        "role": "system",
-                        "content": "You are J.A.R.V.I.S., a helpful AI assistant.",
-                    },
-                    {"role": "user", "content": content},
-                ],
-                "temperature": 0.7,
-            }
+            if LM_STUDIO_URL.rstrip("/").endswith("/v1/completions"):
+                payload = {
+                    "model": LM_STUDIO_MODEL,
+                    "prompt": (
+                        "You are J.A.R.V.I.S., a helpful AI assistant.\n\n"
+                        f"User: {content}\nAssistant:"
+                    ),
+                    "temperature": 0.7,
+                }
+            else:
+                payload = {
+                    "model": LM_STUDIO_MODEL,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": "You are J.A.R.V.I.S., a helpful AI assistant.",
+                        },
+                        {"role": "user", "content": content},
+                    ],
+                    "temperature": 0.7,
+                }
 
             try:
                 response = await asyncio.to_thread(
@@ -56,12 +66,17 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 response.raise_for_status()
             except requests.HTTPError as error:
                 status_code = error.response.status_code if error.response else "unknown"
+                details = (
+                    error.response.text.strip()[:500]
+                    if error.response is not None
+                    else str(error)
+                )
                 logger.warning("LM Studio rejected the request: %s", error)
                 await websocket.send_json({
                     "type": "error",
                     "content": (
                         f"LM Studio rejected the request (HTTP {status_code}). "
-                        "Check the selected model and server settings."
+                        f"{details}"
                     ),
                 })
                 continue
@@ -78,14 +93,20 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
             try:
                 response_data = response.json()
-                ai_message = response_data["choices"][0]["message"]["content"]
+                if isinstance(response_data, dict) and "error" in response_data:
+                    raise ValueError(str(response_data["error"]))
+                choice = response_data["choices"][0]
+                if isinstance(choice, dict) and "message" in choice:
+                    ai_message = choice["message"]["content"]
+                else:
+                    ai_message = choice["text"]
                 if not isinstance(ai_message, str):
                     raise ValueError("LM Studio returned a non-text response.")
-            except (KeyError, IndexError, TypeError, ValueError):
+            except (KeyError, IndexError, TypeError, ValueError) as error:
                 logger.exception("LM Studio returned an invalid chat response")
                 await websocket.send_json({
                     "type": "error",
-                    "content": "LM Studio returned an invalid chat response.",
+                    "content": f"LM Studio returned an invalid response: {error}",
                 })
                 continue
 

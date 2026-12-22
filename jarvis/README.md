@@ -22,4 +22,6 @@ The page uses a local WebSocket bridge to send chat messages to LM Studio.
    `localhost:25566`.
 
 To use a different LM Studio URL or model name, set `LM_STUDIO_URL` or
-`LM_STUDIO_MODEL` before starting `server.py`.
+`LM_STUDIO_MODEL` before starting `server.py`. The bridge sends chat messages
+to `/v1/chat/completions` by default; if `LM_STUDIO_URL` ends in
+`/v1/completions`, it sends a `prompt` and reads the completion response format.
