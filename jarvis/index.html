@@ -11,8 +11,8 @@
         <header>
             <h1 id="title">J.A.R.V.I.S.</h1>
             <div class="config-area">
-                <label for="ip-input">IP:</label>
-                <input type="text" id="ip-input" placeholder="localhost or 192.168..." value="localhost">
+                <label for="bridge-input">BRIDGE HOST:PORT:</label>
+                <input type="text" id="bridge-input" placeholder="localhost:25566" value="localhost:25566">
                 <div id="status-indicator" class="status">CONNECTING...</div>
             </div>
         </header>
@@ -30,15 +30,26 @@
         const userInput = document.getElementById('user-input');
         const sendBtn = document.getElementById('send-btn');
         const statusIndicator = document.getElementById('status-indicator');
-        const ipInput = document.getElementById('ip-input');
+        const bridgeInput = document.getElementById('bridge-input');
 
         let socket;
 
         function connect() {
-            const host = ipInput.value.trim();
-            // Ensure the port is included in the URL
-            // Use this version if you want to type the port into the box yourself:
-            const url = "ws://" + host + "/ws";
+            const host = bridgeInput.value.trim();
+            if (!host || host.includes('://') || /[/?#]/.test(host)) {
+                statusIndicator.innerText = "INVALID BRIDGE ADDRESS";
+                statusIndicator.style.color = "#ff4444";
+                appendMessage(
+                    "Enter only the bridge host and port, such as localhost:25566. " +
+                    "Do not enter the LM Studio API URL here.",
+                    "error"
+                );
+                return;
+            }
+
+            const url = `ws://${host}/ws`;
+            statusIndicator.innerText = "CONNECTING...";
+            statusIndicator.style.color = "#888";
             socket = new WebSocket(url);
 
             socket.onopen = () => {
@@ -56,30 +67,45 @@
                 statusIndicator.style.color = "#ff4444";
             };
 
-            socket.onmessage = function(event) {
-                const data = JSON.parse(event.data);
+            socket.onerror = () => {
+                statusIndicator.innerText = "CONNECTION ERROR";
+                statusIndicator.style.color = "#ff4444";
+            };
+
+            socket.onmessage = (event) => {
+                let data;
+                try {
+                    data = JSON.parse(event.data);
+                } catch {
+                    appendMessage("Received an invalid response from the bridge.", "error");
+                    return;
+                }
+
                 const msgDiv = document.createElement('div');
-                msgDiv.className = 'msg ai';
-                msgDiv.innerText = data.content;
+                msgDiv.className = data.type === 'error' ? 'msg error' : 'msg ai';
+                msgDiv.innerText = data.content || "The bridge returned an empty response.";
                 chatBox.appendChild(msgDiv);
                 chatBox.scrollTop = chatBox.scrollHeight;
             };
         }
 
-        // If you change the IP box, it will reconnect
-        ipInput.addEventListener('change', () => {
+        function appendMessage(content, className) {
+            const msgDiv = document.createElement('div');
+            msgDiv.className = `msg ${className}`;
+            msgDiv.innerText = content;
+            chatBox.appendChild(msgDiv);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        bridgeInput.addEventListener('change', () => {
             if (socket) socket.close();
-            setTimeout(connect, 500); // Brief delay to allow input processing
+            connect();
         });
 
         function sendMessage() {
             const text = userInput.value;
-            if (text.trim() !== "" && socket.readyState === WebSocket.OPEN) {
-                const msgDiv = document.createElement('div');
-                msgDiv.className = 'msg user';
-                msgDiv.innerText = text;
-                chatBox.appendChild(msgDiv);
-
+            if (text.trim() !== "" && socket?.readyState === WebSocket.OPEN) {
+                appendMessage(text, 'user');
                 socket.send(JSON.stringify({content: text}));
                 userInput.value = "";
             }
