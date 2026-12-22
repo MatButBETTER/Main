@@ -11,10 +11,8 @@
         <header>
             <h1 id="title">J.A.R.V.I.S.</h1>
             <div class="config-area">
-                <label for="bridge-input">BRIDGE HOST:PORT:</label>
-                <input type="text" id="bridge-input" placeholder="localhost:25566" value="localhost:25566">
-                <label for="access-token">ACCESS TOKEN:</label>
-                <input type="password" id="access-token" autocomplete="off" placeholder="Required">
+                <label for="ip-input">SERVER IP:PORT:</label>
+                <input type="text" id="ip-input" placeholder="localhost:25566" value="localhost:25566">
                 <div id="status-indicator" class="status">CONNECTING...</div>
             </div>
         </header>
@@ -32,8 +30,7 @@
         const userInput = document.getElementById('user-input');
         const sendBtn = document.getElementById('send-btn');
         const statusIndicator = document.getElementById('status-indicator');
-        const bridgeInput = document.getElementById('bridge-input');
-        const accessTokenInput = document.getElementById('access-token');
+        const ipInput = document.getElementById('ip-input');
 
         let socket;
 
@@ -44,22 +41,14 @@
                 previousSocket.close();
             }
 
-            const host = bridgeInput.value.trim();
+            const host = ipInput.value.trim();
             if (!host || host.includes('://') || /[/?#]/.test(host)) {
-                statusIndicator.innerText = "INVALID BRIDGE ADDRESS";
+                statusIndicator.innerText = "INVALID SERVER ADDRESS";
                 statusIndicator.style.color = "#ff4444";
                 appendMessage(
-                    "Enter only the bridge host and port, such as localhost:25566. " +
-                    "Do not enter the LM Studio API URL here.",
+                    "Enter only the server IP and port, such as 192.168.1.50:25566.",
                     "error"
                 );
-                return;
-            }
-
-            const token = accessTokenInput.value.trim();
-            if (!token) {
-                statusIndicator.innerText = "ACCESS TOKEN REQUIRED";
-                statusIndicator.style.color = "#ff4444";
                 return;
             }
 
@@ -69,11 +58,11 @@
             statusIndicator.style.color = "#888";
             let connection;
             try {
-                connection = new WebSocket(url, ['jarvis', `bearer.${token}`]);
+                connection = new WebSocket(url);
             } catch {
                 statusIndicator.innerText = "INVALID BRIDGE ADDRESS";
                 statusIndicator.style.color = "#ff4444";
-                appendMessage("Could not create a connection. Check the bridge host and port.", "error");
+                appendMessage("Could not connect. Check the server IP and port.", "error");
                 return;
             }
             socket = connection;
@@ -127,10 +116,9 @@
             chatBox.scrollTop = chatBox.scrollHeight;
         }
 
-        bridgeInput.addEventListener('change', () => {
+        ipInput.addEventListener('change', () => {
             connect();
         });
-        accessTokenInput.addEventListener('change', connect);
 
         function sendMessage() {
             const text = userInput.value;
