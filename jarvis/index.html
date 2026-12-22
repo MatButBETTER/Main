@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>J.A.R.V.I.S. Interface</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1 id="title">J.A.R.V.I.S.</h1>
+            <div class="config-area">
+                <label for="ip-input">IP:</label>
+                <input type="text" id="ip-input" placeholder="localhost or 192.168..." value="localhost">
+                <div id="status-indicator" class="status">CONNECTING...</div>
+            </div>
+        </header>
+
+        <div id="chat-box" class="chat-box"></div>
+
+        <div class="input-area">
+            <input type="text" id="user-input" placeholder="Awaiting command..." autocomplete="off">
+            <button id="send-btn">SEND</button>
+        </div>
+    </div>
+
+    <script>
+        const chatBox = document.getElementById('chat-box');
+        const userInput = document.getElementById('user-input');
+        const sendBtn = document.getElementById('send-btn');
+        const statusIndicator = document.getElementById('status-indicator');
+        const ipInput = document.getElementById('ip-input');
+
+        let socket;
+
+        function connect() {
+            const host = ipInput.value.trim();
+            // Ensure the port is included in the URL
+            // Use this version if you want to type the port into the box yourself:
+            const url = "ws://" + host + "/ws";
+            socket = new WebSocket(url);
+
+            socket.onopen = () => {
+                statusIndicator.innerText = "SYSTEM ONLINE";
+                statusIndicator.style.color = "#00ff88";
+                const welcome = document.createElement('div');
+                welcome.className = 'msg system';
+                welcome.innerText = "Connection established. Awaiting command.";
+                chatBox.innerHTML = '';
+                chatBox.appendChild(welcome);
+            };
+
+            socket.onclose = () => {
+                statusIndicator.innerText = "SYSTEM OFFLINE";
+                statusIndicator.style.color = "#ff4444";
+            };
+
+            socket.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                const msgDiv = document.createElement('div');
+                msgDiv.className = 'msg ai';
+                msgDiv.innerText = data.content;
+                chatBox.appendChild(msgDiv);
+                chatBox.scrollTop = chatBox.scrollHeight;
+            };
+        }
+
+        // If you change the IP box, it will reconnect
+        ipInput.addEventListener('change', () => {
+            if (socket) socket.close();
+            setTimeout(connect, 500); // Brief delay to allow input processing
+        });
+
+        function sendMessage() {
+            const text = userInput.value;
+            if (text.trim() !== "" && socket.readyState === WebSocket.OPEN) {
+                const msgDiv = document.createElement('div');
+                msgDiv.className = 'msg user';
+                msgDiv.innerText = text;
+                chatBox.appendChild(msgDiv);
+
+                socket.send(JSON.stringify({content: text}));
+                userInput.value = "";
+            }
+        }
+
+        sendBtn.addEventListener('click', sendMessage);
+        userInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        connect();
+    </script>
+</body>
+</html>
