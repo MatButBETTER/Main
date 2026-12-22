@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import secrets
 
 import requests
 import uvicorn
@@ -11,6 +12,11 @@ LM_STUDIO_URL = os.getenv(
     "http://localhost:1234/v1/chat/completions",
 )
 LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "local-model")
+JARVIS_TOKEN = os.getenv("JARVIS_TOKEN", "")
+JARVIS_HOST = os.getenv("JARVIS_HOST", "0.0.0.0")
+JARVIS_PORT = int(os.getenv("JARVIS_PORT", "25566"))
+JARVIS_TLS_CERTFILE = os.getenv("JARVIS_TLS_CERTFILE")
+JARVIS_TLS_KEYFILE = os.getenv("JARVIS_TLS_KEYFILE")
 REQUEST_TIMEOUT_SECONDS = 120
 
 logging.basicConfig(level=logging.INFO)
@@ -21,7 +27,24 @@ app = FastAPI()
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    await websocket.accept()
+    offered_protocols = websocket.headers.get("sec-websocket-protocol", "").split(",")
+    provided_token = next(
+        (
+            protocol.strip()[len("bearer."):]
+            for protocol in offered_protocols
+            if protocol.strip().startswith("bearer.")
+        ),
+        "",
+    )
+    if not JARVIS_TOKEN or not provided_token or not secrets.compare_digest(
+        provided_token,
+        JARVIS_TOKEN,
+    ):
+        logger.warning("Rejected unauthenticated Jarvis WebSocket connection")
+        await websocket.close(code=1008, reason="Invalid access token")
+        return
+
+    await websocket.accept(subprotocol="jarvis")
 
     try:
         while True:
@@ -119,4 +142,15 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=25566)
+    if bool(JARVIS_TLS_CERTFILE) != bool(JARVIS_TLS_KEYFILE):
+        raise SystemExit("Set both JARVIS_TLS_CERTFILE and JARVIS_TLS_KEYFILE, or neither.")
+
+    uvicorn_options = {
+        "host": JARVIS_HOST,
+        "port": JARVIS_PORT,
+    }
+    if JARVIS_TLS_CERTFILE and JARVIS_TLS_KEYFILE:
+        uvicorn_options["ssl_certfile"] = JARVIS_TLS_CERTFILE
+        uvicorn_options["ssl_keyfile"] = JARVIS_TLS_KEYFILE
+
+    uvicorn.run(app, **uvicorn_options)

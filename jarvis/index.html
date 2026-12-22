@@ -13,6 +13,8 @@
             <div class="config-area">
                 <label for="bridge-input">BRIDGE HOST:PORT:</label>
                 <input type="text" id="bridge-input" placeholder="localhost:25566" value="localhost:25566">
+                <label for="access-token">ACCESS TOKEN:</label>
+                <input type="password" id="access-token" autocomplete="off" placeholder="Required">
                 <div id="status-indicator" class="status">CONNECTING...</div>
             </div>
         </header>
@@ -31,10 +33,17 @@
         const sendBtn = document.getElementById('send-btn');
         const statusIndicator = document.getElementById('status-indicator');
         const bridgeInput = document.getElementById('bridge-input');
+        const accessTokenInput = document.getElementById('access-token');
 
         let socket;
 
         function connect() {
+            const previousSocket = socket;
+            socket = null;
+            if (previousSocket && previousSocket.readyState < WebSocket.CLOSING) {
+                previousSocket.close();
+            }
+
             const host = bridgeInput.value.trim();
             if (!host || host.includes('://') || /[/?#]/.test(host)) {
                 statusIndicator.innerText = "INVALID BRIDGE ADDRESS";
@@ -47,12 +56,30 @@
                 return;
             }
 
-            const url = `ws://${host}/ws`;
+            const token = accessTokenInput.value.trim();
+            if (!token) {
+                statusIndicator.innerText = "ACCESS TOKEN REQUIRED";
+                statusIndicator.style.color = "#ff4444";
+                return;
+            }
+
+            const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const url = `${scheme}//${host}/ws`;
             statusIndicator.innerText = "CONNECTING...";
             statusIndicator.style.color = "#888";
-            socket = new WebSocket(url);
+            let connection;
+            try {
+                connection = new WebSocket(url, ['jarvis', `bearer.${token}`]);
+            } catch {
+                statusIndicator.innerText = "INVALID BRIDGE ADDRESS";
+                statusIndicator.style.color = "#ff4444";
+                appendMessage("Could not create a connection. Check the bridge host and port.", "error");
+                return;
+            }
+            socket = connection;
 
             socket.onopen = () => {
+                if (socket !== connection) return;
                 statusIndicator.innerText = "SYSTEM ONLINE";
                 statusIndicator.style.color = "#00ff88";
                 const welcome = document.createElement('div');
@@ -63,16 +90,19 @@
             };
 
             socket.onclose = () => {
+                if (socket !== connection) return;
                 statusIndicator.innerText = "SYSTEM OFFLINE";
                 statusIndicator.style.color = "#ff4444";
             };
 
             socket.onerror = () => {
+                if (socket !== connection) return;
                 statusIndicator.innerText = "CONNECTION ERROR";
                 statusIndicator.style.color = "#ff4444";
             };
 
             socket.onmessage = (event) => {
+                if (socket !== connection) return;
                 let data;
                 try {
                     data = JSON.parse(event.data);
@@ -98,9 +128,9 @@
         }
 
         bridgeInput.addEventListener('change', () => {
-            if (socket) socket.close();
             connect();
         });
+        accessTokenInput.addEventListener('change', connect);
 
         function sendMessage() {
             const text = userInput.value;
