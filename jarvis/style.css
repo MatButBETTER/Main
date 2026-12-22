@@ -57,8 +57,7 @@ h1 {
     color: #888;
 }
 
-#bridge-input,
-#access-token {
+#ip-input {
     background: #222;
     border: 1px solid var(--border-color);
     color: white;
