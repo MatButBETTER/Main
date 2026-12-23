@@ -62,6 +62,9 @@
         let activeVoiceResultIndex = -1;
         let activeVoiceResultText = "";
         let wakeResultIndex = -1;
+        let recognitionSessionsWithoutResults = 0;
+        let recognitionResultThisSession = false;
+        let recognitionErrorThisSession = false;
         let wakeTimeout;
         let silenceTimeout;
 
@@ -399,9 +402,36 @@
             recognition.interimResults = true;
             recognition.lang = navigator.language || "en-US";
 
-            recognition.onresult = processRecognitionResults;
+            recognition.onstart = () => {
+                recognitionResultThisSession = false;
+                recognitionErrorThisSession = false;
+                setVoiceStatus(
+                    recognitionSessionsWithoutResults
+                        ? "Listening again; the previous session returned no transcript."
+                        : 'Microphone ready. Say "Jarvis".'
+                );
+            };
+
+            recognition.onaudiostart = () => {
+                setVoiceStatus("Microphone audio is active. Waiting for speech.");
+            };
+
+            recognition.onspeechstart = () => {
+                setVoiceStatus("Speech detected. Waiting for a transcript.");
+            };
+
+            recognition.onspeechend = () => {
+                setVoiceStatus("Speech ended. Waiting for a transcript.");
+            };
+
+            recognition.onresult = (event) => {
+                recognitionResultThisSession = true;
+                recognitionSessionsWithoutResults = 0;
+                processRecognitionResults(event);
+            };
 
             recognition.onerror = (event) => {
+                recognitionErrorThisSession = true;
                 if (event.error === "not-allowed" || event.error === "service-not-allowed") {
                     setVoiceEnabled(false);
                     resetWakeListening("Microphone permission was denied.");
@@ -417,6 +447,12 @@
                     activeVoiceResultText = "";
                 }
                 if (voiceEnabled && !suppressRecognition) {
+                    if (!recognitionResultThisSession && !recognitionErrorThisSession) {
+                        recognitionSessionsWithoutResults += 1;
+                        setVoiceStatus(
+                            "Browser stopped listening without returning a transcript."
+                        );
+                    }
                     window.setTimeout(startRecognition, 300);
                 }
             };

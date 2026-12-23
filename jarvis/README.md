@@ -36,7 +36,8 @@ toggle reads completed replies aloud. Speech recognition is not available in
 every browser (it works best in Chrome and Edge, and is generally unavailable in
 Firefox). Supported browsers may use an online recognition service, so microphone
 audio may leave your local network. The last six chat messages are sent with
-each request for context.
+each request for context. The voice status line reports microphone activity,
+detected speech, transcript results, and recognition errors.
 
 To use a different LM Studio URL or model name, set `LM_STUDIO_URL` or
 `LM_STUDIO_MODEL` before starting `server.py`. The server sends chat messages
