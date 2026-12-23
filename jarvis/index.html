@@ -33,10 +33,12 @@
         const ipInput = document.getElementById('ip-input');
 
         let socket;
+        let currentResponseElement;
 
         function connect() {
             const previousSocket = socket;
             socket = null;
+            currentResponseElement = null;
             if (previousSocket && previousSocket.readyState < WebSocket.CLOSING) {
                 previousSocket.close();
             }
@@ -98,6 +100,26 @@
                 } catch {
                     appendMessage("Received an invalid response from the bridge.", "error");
                     return;
+                }
+
+                if (data.type === 'ai_chunk') {
+                    if (!currentResponseElement) {
+                        currentResponseElement = document.createElement('div');
+                        currentResponseElement.className = 'msg ai';
+                        chatBox.appendChild(currentResponseElement);
+                    }
+                    currentResponseElement.innerText += data.content || "";
+                    chatBox.scrollTop = chatBox.scrollHeight;
+                    return;
+                }
+
+                if (data.type === 'ai_done') {
+                    currentResponseElement = null;
+                    return;
+                }
+
+                if (data.type === 'error') {
+                    currentResponseElement = null;
                 }
 
                 const msgDiv = document.createElement('div');

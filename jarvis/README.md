@@ -1,8 +1,9 @@
 # J.A.R.V.I.S. local network setup
 
 The page connects to the FastAPI server over WebSockets. The server forwards
-messages to LM Studio's OpenAI-compatible API. No token or TLS certificate is
-required for use on a trusted local network.
+messages to LM Studio's OpenAI-compatible API and streams generated text to the
+page as it arrives. No token or TLS certificate is required for use on a trusted
+local network.
 
 1. In LM Studio, load a model and start its local server. The default API URL is
    `http://localhost:1234/v1/chat/completions`.
