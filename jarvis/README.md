@@ -21,6 +21,7 @@ local network.
 
    Keep this terminal open; press Ctrl+C to stop both servers. The page server
    listens on port `8000`, and the Jarvis server listens on port `25566`.
+   The page remembers the last server address in that browser's local storage.
 4. On another device on the same Wi-Fi/LAN, open
    `http://<server-lan-ip>:8000/` (for example, `http://192.168.1.50:8000/`).
    Set **SERVER IP:PORT** to `<server-lan-ip>:25566`.

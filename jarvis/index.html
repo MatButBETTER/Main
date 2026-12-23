@@ -39,6 +39,27 @@
         const sendBtn = document.getElementById('send-btn');
         const statusIndicator = document.getElementById('status-indicator');
         const ipInput = document.getElementById('ip-input');
+        const SERVER_ADDRESS_STORAGE_KEY = "jarvis.serverAddress";
+        const DEFAULT_SERVER_ADDRESS = "localhost:25566";
+        function getSavedServerAddress() {
+            try {
+                return localStorage.getItem(SERVER_ADDRESS_STORAGE_KEY)
+                    || DEFAULT_SERVER_ADDRESS;
+            } catch (error) {
+                console.warn("Could not read the saved server address.", error);
+                return DEFAULT_SERVER_ADDRESS;
+            }
+        }
+
+        function saveServerAddress() {
+            try {
+                localStorage.setItem(SERVER_ADDRESS_STORAGE_KEY, ipInput.value.trim());
+            } catch (error) {
+                console.warn("Could not save the server address.", error);
+            }
+        }
+
+        ipInput.value = getSavedServerAddress();
         const listenToggle = document.getElementById('listen-toggle');
         const ttsToggle = document.getElementById('tts-toggle');
         const voiceStatus = document.getElementById('voice-status');
@@ -223,8 +244,10 @@
         }
 
         ipInput.addEventListener('change', () => {
+            saveServerAddress();
             connect();
         });
+        ipInput.addEventListener('input', saveServerAddress);
 
         function sendPrompt(text) {
             const content = text.trim();
