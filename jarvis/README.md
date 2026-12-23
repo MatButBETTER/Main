@@ -7,21 +7,20 @@ local network.
 
 1. In LM Studio, load a model and start its local server. The default API URL is
    `http://localhost:1234/v1/chat/completions`.
-2. From the repository root, install the server dependencies and start it:
+2. From the repository root, install the dependencies once:
 
    ```sh
    python -m pip install -r jarvis/requirements.txt
-   python jarvis/server.py
    ```
 
-   The server listens on `0.0.0.0:25566`, so other devices on your LAN can
-   connect to it.
-3. In a second terminal, serve the Jarvis page to your LAN:
+3. Start both the Jarvis server and the web page server with one command:
 
    ```sh
-   python -m http.server 8000 --bind 0.0.0.0 --directory jarvis
+   python jarvis/start.py
    ```
 
+   Keep this terminal open; press Ctrl+C to stop both servers. The page server
+   listens on port `8000`, and the Jarvis server listens on port `25566`.
 4. On another device on the same Wi-Fi/LAN, open
    `http://<server-lan-ip>:8000/` (for example, `http://192.168.1.50:8000/`).
    Set **SERVER IP:PORT** to `<server-lan-ip>:25566`.
