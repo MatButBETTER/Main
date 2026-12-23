@@ -114,6 +114,36 @@ h1 {
     color: #888;
 }
 
+.voice-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 0;
+    border-top: 1px solid var(--border-color);
+}
+
+.voice-controls button {
+    background: #222;
+    border: 1px solid var(--border-color);
+    color: var(--text-color);
+    padding: 8px 14px;
+}
+
+.voice-controls button[aria-pressed="true"] {
+    border-color: var(--accent-color);
+    color: var(--accent-color);
+}
+
+.voice-controls button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+#voice-status {
+    color: #888;
+    font-size: 0.8rem;
+}
+
 .input-area {
     display: flex;
     gap: 10px;
@@ -160,5 +190,13 @@ button:hover {
 
     .config-area {
         width: 100%;
+    }
+
+    .voice-controls {
+        flex-wrap: wrap;
+    }
+
+    #voice-status {
+        flex-basis: 100%;
     }
 }

@@ -14,6 +14,11 @@ LM_STUDIO_MODEL = os.getenv("LM_STUDIO_MODEL", "local-model")
 JARVIS_HOST = os.getenv("JARVIS_HOST", "0.0.0.0")
 JARVIS_PORT = int(os.getenv("JARVIS_PORT", "25566"))
 REQUEST_TIMEOUT_SECONDS = 120
+JARVIS_SYSTEM_PROMPT = (
+    "Call yourself J.A.R.V.I.S and reply in a formal tone. "
+    "Reply with short but useful answers and don't act kind or arrogant."
+)
+MAX_CONTEXT_MESSAGES = 6
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -35,6 +40,25 @@ def get_streamed_content(chunk: dict) -> str:
     return content if isinstance(content, str) else ""
 
 
+def get_recent_context(history: object) -> list[dict[str, str]]:
+    if not isinstance(history, list):
+        return []
+
+    messages = []
+    for item in history[-MAX_CONTEXT_MESSAGES:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if (
+            isinstance(role, str)
+            and role in {"user", "assistant"}
+            and isinstance(content, str)
+        ):
+            messages.append({"role": role, "content": content})
+    return messages
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
     await websocket.accept()
@@ -50,12 +74,22 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 })
                 continue
 
+            context = get_recent_context(
+                data.get("history") if isinstance(data, dict) else None
+            )
             if LM_STUDIO_URL.rstrip("/").endswith("/v1/completions"):
+                conversation = [
+                    f"{'User' if message['role'] == 'user' else 'Assistant'}: "
+                    f"{message['content']}"
+                    for message in context
+                ]
+                conversation.append(f"User: {content}")
+                conversation_text = "\n".join(conversation)
                 payload = {
                     "model": LM_STUDIO_MODEL,
                     "prompt": (
-                        "You are J.A.R.V.I.S., a helpful AI assistant.\n\n"
-                        f"User: {content}\nAssistant:"
+                        f"{JARVIS_SYSTEM_PROMPT}\n\n"
+                        f"{conversation_text}\nAssistant:"
                     ),
                     "temperature": 0.7,
                     "stream": True,
@@ -66,8 +100,9 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     "messages": [
                         {
                             "role": "system",
-                            "content": "You are J.A.R.V.I.S., a helpful AI assistant.",
+                            "content": JARVIS_SYSTEM_PROMPT,
                         },
+                        *context,
                         {"role": "user", "content": content},
                     ],
                     "temperature": 0.7,

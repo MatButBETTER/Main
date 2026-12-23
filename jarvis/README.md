@@ -30,6 +30,14 @@ local network.
 This setup is unauthenticated and uses unencrypted WebSockets. Keep it limited
 to a trusted local network; devices on that network can use the server.
 
+The **Listen** toggle uses the browser's speech-recognition API, listens for
+"Jarvis", then sends the spoken command after a short pause. The **Speak**
+toggle reads completed replies aloud. Speech recognition is not available in
+every browser (it works best in Chrome and Edge, and is generally unavailable in
+Firefox). Supported browsers may use an online recognition service, so microphone
+audio may leave your local network. The last six chat messages are sent with
+each request for context.
+
 To use a different LM Studio URL or model name, set `LM_STUDIO_URL` or
 `LM_STUDIO_MODEL` before starting `server.py`. The server sends chat messages
 to `/v1/chat/completions` by default; if `LM_STUDIO_URL` ends in
