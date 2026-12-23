@@ -1,8 +1,8 @@
-import asyncio
+import json
 import logging
 import os
 
-import requests
+import httpx
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
@@ -19,6 +19,20 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI()
+
+
+def get_streamed_content(chunk: dict) -> str:
+    if "error" in chunk:
+        raise ValueError(str(chunk["error"]))
+
+    choices = chunk.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return ""
+
+    choice = choices[0]
+    delta = choice.get("delta")
+    content = delta.get("content") if isinstance(delta, dict) else choice.get("text")
+    return content if isinstance(content, str) else ""
 
 
 @app.websocket("/ws")
@@ -44,6 +58,7 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         f"User: {content}\nAssistant:"
                     ),
                     "temperature": 0.7,
+                    "stream": True,
                 }
             else:
                 payload = {
@@ -56,33 +71,72 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                         {"role": "user", "content": content},
                     ],
                     "temperature": 0.7,
+                    "stream": True,
                 }
 
             try:
-                response = await asyncio.to_thread(
-                    requests.post,
-                    LM_STUDIO_URL,
-                    json=payload,
-                    timeout=REQUEST_TIMEOUT_SECONDS,
-                )
-                response.raise_for_status()
-            except requests.HTTPError as error:
-                status_code = error.response.status_code if error.response else "unknown"
-                details = (
-                    error.response.text.strip()[:500]
-                    if error.response is not None
-                    else str(error)
-                )
-                logger.warning("LM Studio rejected the request: %s", error)
-                await websocket.send_json({
-                    "type": "error",
-                    "content": (
-                        f"LM Studio rejected the request (HTTP {status_code}). "
-                        f"{details}"
-                    ),
-                })
-                continue
-            except requests.RequestException as error:
+                async with httpx.AsyncClient(
+                    timeout=REQUEST_TIMEOUT_SECONDS
+                ) as client:
+                    async with client.stream(
+                        "POST", LM_STUDIO_URL, json=payload
+                    ) as response:
+                        if response.is_error:
+                            details = (
+                                (await response.aread())
+                                .decode("utf-8", errors="replace")
+                                .strip()[:500]
+                            )
+                            logger.warning(
+                                "LM Studio rejected the request with HTTP %s",
+                                response.status_code,
+                            )
+                            await websocket.send_json({
+                                "type": "error",
+                                "content": (
+                                    "LM Studio rejected the request "
+                                    f"(HTTP {response.status_code}). {details}"
+                                ),
+                            })
+                            continue
+
+                        async for line in response.aiter_lines():
+                            if not line.startswith("data:"):
+                                continue
+
+                            data = line[5:].strip()
+                            if data == "[DONE]":
+                                break
+
+                            try:
+                                chunk = json.loads(data)
+                                if not isinstance(chunk, dict):
+                                    raise ValueError(
+                                        "LM Studio returned an invalid stream chunk."
+                                    )
+                                chunk_content = get_streamed_content(chunk)
+                            except (json.JSONDecodeError, ValueError) as error:
+                                logger.warning(
+                                    "LM Studio returned an invalid stream chunk: %s",
+                                    error,
+                                )
+                                await websocket.send_json({
+                                    "type": "error",
+                                    "content": (
+                                        "LM Studio returned an invalid response: "
+                                        f"{error}"
+                                    ),
+                                })
+                                break
+
+                            if chunk_content:
+                                await websocket.send_json({
+                                    "type": "ai_chunk",
+                                    "content": chunk_content,
+                                })
+
+                        await websocket.send_json({"type": "ai_done"})
+            except httpx.RequestError as error:
                 logger.warning("LM Studio request failed: %s", error)
                 await websocket.send_json({
                     "type": "error",
@@ -93,29 +147,6 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 })
                 continue
 
-            try:
-                response_data = response.json()
-                if isinstance(response_data, dict) and "error" in response_data:
-                    raise ValueError(str(response_data["error"]))
-                choice = response_data["choices"][0]
-                if isinstance(choice, dict) and "message" in choice:
-                    ai_message = choice["message"]["content"]
-                else:
-                    ai_message = choice["text"]
-                if not isinstance(ai_message, str):
-                    raise ValueError("LM Studio returned a non-text response.")
-            except (KeyError, IndexError, TypeError, ValueError) as error:
-                logger.exception("LM Studio returned an invalid chat response")
-                await websocket.send_json({
-                    "type": "error",
-                    "content": f"LM Studio returned an invalid response: {error}",
-                })
-                continue
-
-            await websocket.send_json({
-                "type": "ai_response",
-                "content": ai_message,
-            })
     except WebSocketDisconnect:
         logger.info("Jarvis dashboard disconnected")
 
