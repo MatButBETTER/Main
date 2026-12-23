@@ -58,6 +58,10 @@
         let waitingForResponse = false;
         let suppressRecognition = false;
         let voiceCommand = "";
+        let voiceCommandPrefix = "";
+        let activeVoiceResultIndex = -1;
+        let activeVoiceResultText = "";
+        let wakeResultIndex = -1;
         let wakeTimeout;
         let silenceTimeout;
 
@@ -252,6 +256,10 @@
         function resetWakeListening(message) {
             waitingForWakeCommand = false;
             voiceCommand = "";
+            voiceCommandPrefix = "";
+            activeVoiceResultIndex = -1;
+            activeVoiceResultText = "";
+            wakeResultIndex = -1;
             clearVoiceTimers();
             setVoiceStatus(message);
         }
@@ -261,26 +269,37 @@
             window.clearTimeout(silenceTimeout);
             silenceTimeout = window.setTimeout(() => {
                 const command = voiceCommand.trim();
-                waitingForWakeCommand = false;
-                voiceCommand = "";
+                resetWakeListening(
+                    command ? "Sending voice request..." : 'Listening for "Jarvis".'
+                );
                 if (!command) {
-                    setVoiceStatus('Listening for "Jarvis".');
                     return;
                 }
 
-                setVoiceStatus("Sending voice request...");
-                sendPrompt(command);
+                if (!sendPrompt(command)) {
+                    setVoiceStatus("Could not send request. Check the server connection.");
+                }
             }, COMMAND_SILENCE_MS);
         }
 
-        function processVoiceTranscript(transcript) {
-            if (waitingForResponse) return;
+        function processVoiceTranscript(transcript, resultIndex, isFinal) {
+            if (!voiceEnabled || waitingForResponse || suppressRecognition) return;
 
+            const wakeMatch = transcript.match(/\bjarvis\b[\s,.:;!?-]*(.*)/i);
             if (!waitingForWakeCommand) {
-                const wakeMatch = transcript.match(/\bjarvis\b[\s,.:;!?-]*(.*)/i);
-                if (!wakeMatch) return;
+                if (!wakeMatch) {
+                    setVoiceStatus(
+                        `${isFinal ? "Heard" : "Hearing"}: "${transcript}". ` +
+                        'Listening for "Jarvis".'
+                    );
+                    return;
+                }
 
                 waitingForWakeCommand = true;
+                wakeResultIndex = resultIndex;
+                activeVoiceResultIndex = resultIndex;
+                activeVoiceResultText = wakeMatch[1].trim();
+                voiceCommandPrefix = "";
                 voiceCommand = wakeMatch[1].trim();
                 setVoiceStatus(
                     voiceCommand
@@ -295,15 +314,54 @@
                         resetWakeListening('No request heard. Listening for "Jarvis".');
                     }, WAKE_TIMEOUT_MS);
                 }
-                return;
+            } else {
+                let commandFragment;
+                if (resultIndex === activeVoiceResultIndex) {
+                    commandFragment = resultIndex === wakeResultIndex
+                        ? (wakeMatch ? wakeMatch[1].trim() : activeVoiceResultText)
+                        : transcript;
+                } else {
+                    voiceCommandPrefix = voiceCommand;
+                    activeVoiceResultIndex = resultIndex;
+                    commandFragment = wakeMatch
+                        ? wakeMatch[1].trim()
+                        : transcript.replace(/^\s*jarvis\b[\s,.:;!?-]*/i, "").trim();
+                }
+
+                activeVoiceResultText = commandFragment;
+                voiceCommand = `${voiceCommandPrefix} ${commandFragment}`.trim();
+                if (voiceCommand) {
+                    setVoiceStatus("Wake word heard. Sending after a short pause.");
+                    scheduleVoiceRequest();
+                }
             }
 
-            const commandFragment = transcript
-                .replace(/^\s*jarvis\b[\s,.:;!?-]*/i, "")
-                .trim();
-            if (commandFragment) {
-                voiceCommand = `${voiceCommand} ${commandFragment}`.trim();
-                scheduleVoiceRequest();
+            if (isFinal && waitingForWakeCommand) {
+                voiceCommandPrefix = voiceCommand;
+                activeVoiceResultIndex = -1;
+                activeVoiceResultText = "";
+            }
+        }
+
+        function processRecognitionResults(event) {
+            for (let index = event.resultIndex; index < event.results.length; index += 1) {
+                const result = event.results[index];
+                const transcript = result[0]?.transcript?.trim();
+                if (transcript) {
+                    processVoiceTranscript(transcript, index, result.isFinal);
+                }
+            }
+        }
+
+        function updateRecognitionStatus(event) {
+            if (event.error === "no-speech") {
+                setVoiceStatus('No speech detected. Still listening for "Jarvis".');
+            } else if (event.error === "network") {
+                setVoiceStatus("Speech recognition service is unavailable.");
+            } else if (event.error === "audio-capture") {
+                setVoiceStatus("No microphone was detected.");
+            } else if (event.error !== "aborted") {
+                setVoiceStatus(`Speech recognition error: ${event.error}.`);
             }
         }
 
@@ -341,26 +399,23 @@
             recognition.interimResults = true;
             recognition.lang = navigator.language || "en-US";
 
-            recognition.onresult = (event) => {
-                for (let index = event.resultIndex; index < event.results.length; index += 1) {
-                    const result = event.results[index];
-                    if (result.isFinal && result[0]?.transcript) {
-                        processVoiceTranscript(result[0].transcript.trim());
-                    }
-                }
-            };
+            recognition.onresult = processRecognitionResults;
 
             recognition.onerror = (event) => {
                 if (event.error === "not-allowed" || event.error === "service-not-allowed") {
                     setVoiceEnabled(false);
                     resetWakeListening("Microphone permission was denied.");
-                    setVoiceStatus("Microphone permission was denied.");
-                } else if (event.error !== "no-speech" && event.error !== "aborted") {
-                    setVoiceStatus(`Speech recognition error: ${event.error}.`);
+                    return;
                 }
+                updateRecognitionStatus(event);
             };
 
             recognition.onend = () => {
+                if (waitingForWakeCommand) {
+                    voiceCommandPrefix = voiceCommand;
+                    activeVoiceResultIndex = -1;
+                    activeVoiceResultText = "";
+                }
                 if (voiceEnabled && !suppressRecognition) {
                     window.setTimeout(startRecognition, 300);
                 }
