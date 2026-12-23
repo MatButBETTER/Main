@@ -19,6 +19,14 @@
 
         <div id="chat-box" class="chat-box"></div>
 
+        <div class="voice-controls">
+            <button id="listen-toggle" type="button" aria-pressed="false">Listen: Off</button>
+            <button id="tts-toggle" type="button" aria-pressed="false">Speak: Off</button>
+            <span id="voice-status" role="status" aria-live="polite">
+                Voice input works in supported browsers.
+            </span>
+        </div>
+
         <div class="input-area">
             <input type="text" id="user-input" placeholder="Awaiting command..." autocomplete="off">
             <button id="send-btn">SEND</button>
@@ -31,14 +39,39 @@
         const sendBtn = document.getElementById('send-btn');
         const statusIndicator = document.getElementById('status-indicator');
         const ipInput = document.getElementById('ip-input');
+        const listenToggle = document.getElementById('listen-toggle');
+        const ttsToggle = document.getElementById('tts-toggle');
+        const voiceStatus = document.getElementById('voice-status');
+        const SpeechRecognitionAPI =
+            window.SpeechRecognition || window.webkitSpeechRecognition;
+        const speechSynthesisSupported =
+            Boolean(window.speechSynthesis && window.SpeechSynthesisUtterance);
 
         let socket;
         let currentResponseElement;
+        let currentResponseText = "";
+        let conversationHistory = [];
+        let recognition;
+        let voiceEnabled = false;
+        let ttsEnabled = false;
+        let waitingForWakeCommand = false;
+        let waitingForResponse = false;
+        let suppressRecognition = false;
+        let voiceCommand = "";
+        let wakeTimeout;
+        let silenceTimeout;
+
+        const MAX_CONTEXT_MESSAGES = 6;
+        const WAKE_TIMEOUT_MS = 12000;
+        const COMMAND_SILENCE_MS = 2000;
 
         function connect() {
             const previousSocket = socket;
             socket = null;
             currentResponseElement = null;
+            currentResponseText = "";
+            conversationHistory = [];
+            waitingForResponse = false;
             if (previousSocket && previousSocket.readyState < WebSocket.CLOSING) {
                 previousSocket.close();
             }
@@ -78,12 +111,21 @@
                 welcome.innerText = "Connection established. Awaiting command.";
                 chatBox.innerHTML = '';
                 chatBox.appendChild(welcome);
+                if (!recognition) {
+                    setVoiceStatus("Speech recognition is not supported in this browser.");
+                } else {
+                    setVoiceStatus(
+                        voiceEnabled ? 'Listening for "Jarvis".' : "Voice input is off."
+                    );
+                }
             };
 
             socket.onclose = () => {
                 if (socket !== connection) return;
                 statusIndicator.innerText = "SYSTEM OFFLINE";
                 statusIndicator.style.color = "#ff4444";
+                waitingForResponse = false;
+                setRequestBusy(false);
             };
 
             socket.onerror = () => {
@@ -108,18 +150,38 @@
                         currentResponseElement.className = 'msg ai';
                         chatBox.appendChild(currentResponseElement);
                     }
-                    currentResponseElement.innerText += data.content || "";
+                    const chunk = data.content || "";
+                    currentResponseText += chunk;
+                    currentResponseElement.innerText += chunk;
                     chatBox.scrollTop = chatBox.scrollHeight;
                     return;
                 }
 
                 if (data.type === 'ai_done') {
+                    if (currentResponseText.trim()) {
+                        conversationHistory.push({
+                            role: 'assistant',
+                            content: currentResponseText
+                        });
+                        trimConversationHistory();
+                        if (ttsEnabled) speakResponse(currentResponseText);
+                    }
                     currentResponseElement = null;
+                    currentResponseText = "";
+                    waitingForResponse = false;
+                    setRequestBusy(false);
+                    if (voiceEnabled && !suppressRecognition) {
+                        setVoiceStatus('Listening for "Jarvis".');
+                    }
                     return;
                 }
 
                 if (data.type === 'error') {
                     currentResponseElement = null;
+                    currentResponseText = "";
+                    waitingForResponse = false;
+                    setRequestBusy(false);
+                    if (voiceEnabled) setVoiceStatus("Request failed. Listening for Jarvis.");
                 }
 
                 const msgDiv = document.createElement('div');
@@ -138,18 +200,230 @@
             chatBox.scrollTop = chatBox.scrollHeight;
         }
 
+        function setVoiceStatus(message) {
+            voiceStatus.innerText = message;
+        }
+
+        function setRequestBusy(busy) {
+            sendBtn.disabled = busy;
+            userInput.disabled = busy;
+        }
+
+        function trimConversationHistory() {
+            if (conversationHistory.length > MAX_CONTEXT_MESSAGES) {
+                conversationHistory = conversationHistory.slice(-MAX_CONTEXT_MESSAGES);
+            }
+        }
+
         ipInput.addEventListener('change', () => {
             connect();
         });
 
+        function sendPrompt(text) {
+            const content = text.trim();
+            if (!content) return false;
+            if (waitingForResponse) return false;
+            if (socket?.readyState !== WebSocket.OPEN) {
+                appendMessage("The Jarvis server is not connected.", "error");
+                return false;
+            }
+
+            const history = conversationHistory.slice(-MAX_CONTEXT_MESSAGES);
+            appendMessage(content, 'user');
+            conversationHistory.push({ role: 'user', content });
+            trimConversationHistory();
+            socket.send(JSON.stringify({ content, history }));
+            waitingForResponse = true;
+            setRequestBusy(true);
+            currentResponseText = "";
+            userInput.value = "";
+            return true;
+        }
+
         function sendMessage() {
-            const text = userInput.value;
-            if (text.trim() !== "" && socket?.readyState === WebSocket.OPEN) {
-                appendMessage(text, 'user');
-                socket.send(JSON.stringify({content: text}));
-                userInput.value = "";
+            sendPrompt(userInput.value);
+        }
+
+        function clearVoiceTimers() {
+            window.clearTimeout(wakeTimeout);
+            window.clearTimeout(silenceTimeout);
+        }
+
+        function resetWakeListening(message) {
+            waitingForWakeCommand = false;
+            voiceCommand = "";
+            clearVoiceTimers();
+            setVoiceStatus(message);
+        }
+
+        function scheduleVoiceRequest() {
+            window.clearTimeout(wakeTimeout);
+            window.clearTimeout(silenceTimeout);
+            silenceTimeout = window.setTimeout(() => {
+                const command = voiceCommand.trim();
+                waitingForWakeCommand = false;
+                voiceCommand = "";
+                if (!command) {
+                    setVoiceStatus('Listening for "Jarvis".');
+                    return;
+                }
+
+                setVoiceStatus("Sending voice request...");
+                sendPrompt(command);
+            }, COMMAND_SILENCE_MS);
+        }
+
+        function processVoiceTranscript(transcript) {
+            if (waitingForResponse) return;
+
+            if (!waitingForWakeCommand) {
+                const wakeMatch = transcript.match(/\bjarvis\b[\s,.:;!?-]*(.*)/i);
+                if (!wakeMatch) return;
+
+                waitingForWakeCommand = true;
+                voiceCommand = wakeMatch[1].trim();
+                setVoiceStatus(
+                    voiceCommand
+                        ? "Wake word heard. Sending after a short pause."
+                        : "Wake word heard. Say your request."
+                );
+
+                if (voiceCommand) {
+                    scheduleVoiceRequest();
+                } else {
+                    wakeTimeout = window.setTimeout(() => {
+                        resetWakeListening('No request heard. Listening for "Jarvis".');
+                    }, WAKE_TIMEOUT_MS);
+                }
+                return;
+            }
+
+            const commandFragment = transcript
+                .replace(/^\s*jarvis\b[\s,.:;!?-]*/i, "")
+                .trim();
+            if (commandFragment) {
+                voiceCommand = `${voiceCommand} ${commandFragment}`.trim();
+                scheduleVoiceRequest();
             }
         }
+
+        function startRecognition() {
+            if (!voiceEnabled || suppressRecognition || !recognition) return;
+            try {
+                recognition.start();
+            } catch (error) {
+                if (error.name !== "InvalidStateError") {
+                    setVoiceStatus("Could not start speech recognition.");
+                }
+            }
+        }
+
+        function stopRecognition() {
+            if (!recognition) return;
+            try {
+                recognition.stop();
+            } catch (error) {
+                if (error.name !== "InvalidStateError") {
+                    setVoiceStatus("Could not stop speech recognition.");
+                }
+            }
+        }
+
+        function setVoiceEnabled(enabled) {
+            voiceEnabled = enabled;
+            listenToggle.innerText = `Listen: ${enabled ? "On" : "Off"}`;
+            listenToggle.setAttribute("aria-pressed", String(enabled));
+        }
+
+        if (SpeechRecognitionAPI) {
+            recognition = new SpeechRecognitionAPI();
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.lang = navigator.language || "en-US";
+
+            recognition.onresult = (event) => {
+                for (let index = event.resultIndex; index < event.results.length; index += 1) {
+                    const result = event.results[index];
+                    if (result.isFinal && result[0]?.transcript) {
+                        processVoiceTranscript(result[0].transcript.trim());
+                    }
+                }
+            };
+
+            recognition.onerror = (event) => {
+                if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+                    setVoiceEnabled(false);
+                    resetWakeListening("Microphone permission was denied.");
+                    setVoiceStatus("Microphone permission was denied.");
+                } else if (event.error !== "no-speech" && event.error !== "aborted") {
+                    setVoiceStatus(`Speech recognition error: ${event.error}.`);
+                }
+            };
+
+            recognition.onend = () => {
+                if (voiceEnabled && !suppressRecognition) {
+                    window.setTimeout(startRecognition, 300);
+                }
+            };
+        } else {
+            listenToggle.disabled = true;
+            setVoiceStatus("Speech recognition is not supported in this browser.");
+        }
+
+        if (!speechSynthesisSupported) {
+            ttsToggle.disabled = true;
+            ttsToggle.title = "Speech output is not supported in this browser.";
+        }
+
+        listenToggle.addEventListener('click', () => {
+            if (!recognition) return;
+
+            setVoiceEnabled(!voiceEnabled);
+            if (voiceEnabled) {
+                setVoiceStatus('Listening for "Jarvis".');
+                startRecognition();
+            } else {
+                resetWakeListening("Voice input is off.");
+                stopRecognition();
+            }
+        });
+
+        function speakResponse(text) {
+            if (!ttsEnabled || !window.speechSynthesis || !text.trim()) return;
+
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = navigator.language || "en-US";
+            utterance.onend = resumeRecognitionAfterSpeech;
+            utterance.onerror = resumeRecognitionAfterSpeech;
+
+            if (voiceEnabled) {
+                suppressRecognition = true;
+                stopRecognition();
+            }
+            window.speechSynthesis.speak(utterance);
+        }
+
+        function resumeRecognitionAfterSpeech() {
+            if (!suppressRecognition) return;
+            suppressRecognition = false;
+            startRecognition();
+        }
+
+        ttsToggle.addEventListener('click', () => {
+            if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
+                ttsToggle.disabled = true;
+                setVoiceStatus("Speech output is not supported in this browser.");
+                return;
+            }
+
+            ttsEnabled = !ttsEnabled;
+            ttsToggle.innerText = `Speak: ${ttsEnabled ? "On" : "Off"}`;
+            ttsToggle.setAttribute("aria-pressed", String(ttsEnabled));
+            if (!ttsEnabled) {
+                window.speechSynthesis.cancel();
+                resumeRecognitionAfterSpeech();
+            }
+        });
 
         sendBtn.addEventListener('click', sendMessage);
         userInput.addEventListener('keypress', (e) => {
