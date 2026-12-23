@@ -39,6 +39,27 @@
         const sendBtn = document.getElementById('send-btn');
         const statusIndicator = document.getElementById('status-indicator');
         const ipInput = document.getElementById('ip-input');
+        const SERVER_ADDRESS_STORAGE_KEY = "jarvis.serverAddress";
+        const DEFAULT_SERVER_ADDRESS = "localhost:25566";
+        function getSavedServerAddress() {
+            try {
+                return localStorage.getItem(SERVER_ADDRESS_STORAGE_KEY)
+                    || DEFAULT_SERVER_ADDRESS;
+            } catch (error) {
+                console.warn("Could not read the saved server address.", error);
+                return DEFAULT_SERVER_ADDRESS;
+            }
+        }
+
+        function saveServerAddress() {
+            try {
+                localStorage.setItem(SERVER_ADDRESS_STORAGE_KEY, ipInput.value.trim());
+            } catch (error) {
+                console.warn("Could not save the server address.", error);
+            }
+        }
+
+        ipInput.value = getSavedServerAddress();
         const listenToggle = document.getElementById('listen-toggle');
         const ttsToggle = document.getElementById('tts-toggle');
         const voiceStatus = document.getElementById('voice-status');
@@ -62,6 +83,9 @@
         let activeVoiceResultIndex = -1;
         let activeVoiceResultText = "";
         let wakeResultIndex = -1;
+        let recognitionSessionsWithoutResults = 0;
+        let recognitionResultThisSession = false;
+        let recognitionErrorThisSession = false;
         let wakeTimeout;
         let silenceTimeout;
 
@@ -220,8 +244,10 @@
         }
 
         ipInput.addEventListener('change', () => {
+            saveServerAddress();
             connect();
         });
+        ipInput.addEventListener('input', saveServerAddress);
 
         function sendPrompt(text) {
             const content = text.trim();
@@ -399,9 +425,36 @@
             recognition.interimResults = true;
             recognition.lang = navigator.language || "en-US";
 
-            recognition.onresult = processRecognitionResults;
+            recognition.onstart = () => {
+                recognitionResultThisSession = false;
+                recognitionErrorThisSession = false;
+                setVoiceStatus(
+                    recognitionSessionsWithoutResults
+                        ? "Listening again; the previous session returned no transcript."
+                        : 'Microphone ready. Say "Jarvis".'
+                );
+            };
+
+            recognition.onaudiostart = () => {
+                setVoiceStatus("Microphone audio is active. Waiting for speech.");
+            };
+
+            recognition.onspeechstart = () => {
+                setVoiceStatus("Speech detected. Waiting for a transcript.");
+            };
+
+            recognition.onspeechend = () => {
+                setVoiceStatus("Speech ended. Waiting for a transcript.");
+            };
+
+            recognition.onresult = (event) => {
+                recognitionResultThisSession = true;
+                recognitionSessionsWithoutResults = 0;
+                processRecognitionResults(event);
+            };
 
             recognition.onerror = (event) => {
+                recognitionErrorThisSession = true;
                 if (event.error === "not-allowed" || event.error === "service-not-allowed") {
                     setVoiceEnabled(false);
                     resetWakeListening("Microphone permission was denied.");
@@ -417,6 +470,12 @@
                     activeVoiceResultText = "";
                 }
                 if (voiceEnabled && !suppressRecognition) {
+                    if (!recognitionResultThisSession && !recognitionErrorThisSession) {
+                        recognitionSessionsWithoutResults += 1;
+                        setVoiceStatus(
+                            "Browser stopped listening without returning a transcript."
+                        );
+                    }
                     window.setTimeout(startRecognition, 300);
                 }
             };
